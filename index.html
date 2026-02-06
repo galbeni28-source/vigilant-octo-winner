@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Schul-Monitor</title>
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <style>
+        body { font-family: -apple-system, sans-serif; background: #f2f2f7; margin: 0; padding: 10px; display: flex; justify-content: center; }
+        .container { background: white; padding: 20px; border-radius: 20px; width: 100%; max-width: 450px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); text-align: center; }
+        .hidden { display: none; }
+        input, select { width: 100%; padding: 14px; margin: 8px 0; border: 1px solid #ddd; border-radius: 12px; font-size: 16px; box-sizing: border-box; }
+        .btn { background: #007aff; color: white; border: none; padding: 15px; border-radius: 12px; width: 100%; font-weight: bold; cursor: pointer; margin-top: 10px; }
+        .row { display: flex; justify-content: space-between; align-items: center; padding: 12px; border-radius: 10px; margin-bottom: 6px; font-weight: bold; border: 1px solid rgba(0,0,0,0.05); transition: 0.3s; }
+        .active { background: #d1f7d1; color: #155724; border-left: 6px solid #28a745; } 
+        .working { background: #e1f5ff; color: #004085; border-left: 6px solid #007aff; } 
+        .warning { background: #ffdada; color: #a30000; border-left: 6px solid #ff3b30; animation: shake 0.5s; } 
+        @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(4px); } 75% { transform: translateX(-4px); } }
+        #counter { font-size: 14px; font-weight: bold; color: #555; margin-bottom: 10px; background: #eee; padding: 8px; border-radius: 10px; display: inline-block; width: 100%; box-sizing: border-box; }
+        #qrcode { display: flex; justify-content: center; margin: 15px 0; }
+        .kick-btn { background: #ff3b30; color: white; border: none; border-radius: 8px; padding: 5px 10px; cursor: pointer; font-size: 12px; margin-left: 10px; }
+        .leave-btn { background: #8e8e93; font-size: 14px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div id="loginSection">
+        <h2>Schul-Monitor</h2>
+        <button class="btn" onclick="createNewLobby()" style="background:#5856d6">NEUE LOBBY STARTEN</button>
+    </div>
+
+    <div id="studentApp" class="hidden">
+        <h3>Schul-Monitor aktiv</h3>
+        <input type="text" id="studentName" placeholder="Dein Vorname">
+        <select id="appSelect" onchange="sendData('Wechsel')">
+            <option value="Start">-- Welche App nutzt du? --</option>
+            <optgroup label="Bayerische Portale">
+                <option value="Mebis">Mebis</option><option value="ByCS">ByCS (BayernCloud)</option><option value="Schulmanager">Schulmanager</option>
+            </optgroup>
+            <optgroup label="Google Welt">
+                <option value="Google Suche">Google Suche</option><option value="Google Classroom">Google Classroom</option><option value="Google Docs">Google Docs</option><option value="Google Tabellen">Google Tabellen</option><option value="Google Drive">Google Drive</option><option value="Google Präsentationen">Google Präsentationen</option>
+            </optgroup>
+            <optgroup label="Microsoft Office">
+                <option value="Excel">Excel</option><option value="Word">Word</option><option value="PowerPoint">PowerPoint</option><option value="OneNote">OneNote</option><option value="Teams">Teams</option>
+            </optgroup>
+            <optgroup label="Lernen & Mathe">
+                <option value="Anton">Anton</option><option value="Mathegym">Mathegym</option><option value="Schlaukopf">Schlaukopf</option><option value="GeoGebra">GeoGebra</option><option value="Duolingo">Duolingo</option><option value="Quizlet">Quizlet</option><option value="Klett/Cornelsen">Digitale Schulbücher</option><option value="Itslearning">Itslearning</option><option value="Phyphox">Phyphox (Physik)</option>
+            </optgroup>
+            <optgroup label="Kreativ & Medien">
+                <option value="GarageBand">GarageBand</option><option value="iMovie">iMovie</option><option value="GoodNotes">GoodNotes</option><option value="Notability">Notability</option><option value="Canva">Canva</option><option value="Sketchbook">Sketchbook</option><option value="Pages">Pages</option><option value="Keynote">Keynote</option><option value="Numbers">Numbers</option>
+            </optgroup>
+            <optgroup label="Recherche">
+                <option value="Wikipedia">Wikipedia</option><option value="DeepL">DeepL Translator</option><option value="YouTube Kids">YouTube Erklärvideos</option><option value="Safari">Safari Browser</option>
+            </optgroup>
+            <option value="Pause">Pause / Fertig</option>
+        </select>
+        <button class="btn leave-btn" onclick="leaveLobby()">Lobby verlassen</button>
+    </div>
+
+    <div id="teacherApp" class="hidden">
+        <div id="counter">Schüler im Monitor: 0</div>
+        <div id="studentList"></div>
+        <div id="qrcode"></div>
+        <button class="btn" style="background:#8e8e93; margin-top: 15px;" onclick="location.reload()">Lobby schließen</button>
+    </div>
+</div>
+
+<script>
+    let topic, students = {};
+    const urlParams = new URLSearchParams(window.location.search);
+    
+    // Initialisierung für Schüler
+    if (urlParams.get('l')) {
+        topic = urlParams.get('l');
+        document.getElementById('loginSection').classList.add('hidden');
+        document.getElementById('studentApp').classList.remove('hidden');
+        
+        // Listener für Kick-Events vom Lehrer
+        const es = new EventSource(`https://ntfy.sh/${topic}/sse`);
+        es.onmessage = (e) => {
+            const d = JSON.parse(e.data); const m = JSON.parse(d.message);
+            const myName = document.getElementById('studentName').value.trim();
+            if (m.i === 'KICK' && m.n === myName) {
+                alert("Du wurdest aus der Lobby entfernt.");
+                window.location.href = window.location.origin + window.location.pathname;
+            }
+        };
+
+        setInterval(() => sendData('Heartbeat'), 15000);
+        document.addEventListener('visibilitychange', () => { 
+            if (document.visibilityState === 'visible') sendData('ZURÜCK'); 
+            else sendData('APP_GEWECHSELT');
+        });
+    }
+
+    function createNewLobby() {
+        topic = "RSK-" + Math.random().toString(36).substring(2, 10).toUpperCase();
+        document.getElementById('loginSection').classList.add('hidden');
+        document.getElementById('teacherApp').classList.remove('hidden');
+        new QRCode(document.getElementById("qrcode"), { text: window.location.origin + window.location.pathname + "?l=" + topic, width: 140, height: 140 });
+        const es = new EventSource(`https://ntfy.sh/${topic}/sse`);
+        es.onmessage = (e) => {
+            const d = JSON.parse(e.data); const m = JSON.parse(d.message);
+            if (m.i === 'EXIT') {
+                delete students[m.n];
+            } else {
+                students[m.n] = { a: m.a, t: Date.now(), i: m.i };
+            }
+            updateUI();
+        };
+    }
+
+    function sendData(i = 'Aktiv') {
+        const n = document.getElementById('studentName').value.trim(), a = document.getElementById('appSelect').value;
+        if (topic && n && a !== "Start") fetch(`https://ntfy.sh/${topic}`, { method: 'POST', body: JSON.stringify({ n, a, i }) });
+    }
+
+    function leaveLobby() {
+        sendData('EXIT');
+        window.location.href = window.location.origin + window.location.pathname;
+    }
+
+    function kickStudent(name) {
+        if(confirm(`${name} wirklich kicken?`)) {
+            fetch(`https://ntfy.sh/${topic}`, { method: 'POST', body: JSON.stringify({ n: name, a: '---', i: 'KICK' }) });
+            delete students[name];
+            updateUI();
+        }
+    }
+
+    function updateUI() {
+        const list = document.getElementById('studentList');
+        const countDiv = document.getElementById('counter');
+        list.innerHTML = "";
+        const keys = Object.keys(students).sort();
+        countDiv.innerText = "Schüler im Monitor: " + keys.length;
+
+        keys.forEach(n => {
+            const s = students[n], diff = Date.now() - s.t;
+            let c = "active", txt = "Online & Aktiv";
+
+            // Dynamische Texte basierend auf Abwesenheit
+            if (s.i === 'APP_GEWECHSELT' || s.i === 'ZURÜCK' || diff > 40000) { 
+                c = "warning"; 
+                txt = diff > 60000 ? "Länger abwesend!" : "App gewechselt!"; 
+            }
+            else if (diff > 15000) { 
+                c = "working"; 
+                txt = "Inaktiv (kein Ping)"; 
+            }
+            
+            const div = document.createElement('div');
+            div.className = "row " + c;
+            div.innerHTML = `
+                <span>${n}<br><small style='font-size:10px;'>${txt}</small></span>
+                <div style="display:flex; align-items:center;">
+                    <span>${s.a}</span>
+                    <button class="kick-btn" onclick="kickStudent('${n}')">Kick</button>
+                </div>`;
+            list.appendChild(div);
+        });
+    }
+    setInterval(updateUI, 2000);
+</script>
+</body>
+</html>
